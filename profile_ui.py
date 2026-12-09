@@ -318,6 +318,7 @@ def panel():
             st.page_link("pages/profile.py", label="Profile", icon=":material/manage_accounts:")
             st.page_link("pages/history.py", label="History", icon=":material/history:")
             st.page_link("pages/followups.py", label="Follow-ups", icon=":material/reply:")
+            st.page_link("pages/naukri.py", label="Naukri", icon=":material/work:")
             st.button("Log out", on_click=_on_logout, icon=":material/logout:")
         return
     with st.container(horizontal=True, vertical_alignment="center"):

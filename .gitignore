@@ -2,6 +2,12 @@
 .env
 __pycache__/
 
+# Naukri browser profile and local browser state
+.naukri-profile/
+naukri/*cookies*
+naukri/*state*
+naukri/*.jsonl
+
 # Personal data - never publish
 all_recruiter_contacts_combined.csv
 template mail.docx
@@ -10,3 +16,11 @@ backups/
 # Editor / AI assistant settings
 .claude/
 .agents/
+
+# Naukri auto-apply: personal profile, results and caches
+naukri/profile.json
+naukri/answer_bank.json
+naukri/jobs.csv
+naukri/llm_answer_cache.json
+naukri/REPORT.md
+*.pdf

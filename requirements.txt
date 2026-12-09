@@ -7,3 +7,4 @@ python-docx
 fpdf2
 pymongo
 cryptography
+playwright

@@ -1,0 +1,131 @@
+{
+ "resume_path": "resume.pdf",
+ "facts": {
+  "first name": "",
+  "last name": "",
+  "full name": "",
+  "email": "",
+  "phone": "",
+  "city": "",
+  "state": "",
+  "country": "India",
+  "current title": "",
+  "current employer": "",
+  "linkedin": "",
+  "portfolio": "",
+  "github": "",
+  "degree": "",
+  "college": "",
+  "graduation year": ""
+ },
+ "past_employers": [
+  "every company you worked for, lower case"
+ ],
+ "answers": {
+  "notice_period": "30 days",
+  "notice_period_days": 30,
+  "last_working_day": "",
+  "current_ctc": "6 LPA",
+  "current_ctc_lpa": 6,
+  "expected_ctc": "9 LPA",
+  "expected_ctc_lpa": 9,
+  "total_experience": "3 years",
+  "total_experience_years": 3,
+  "preferred_location": "Pune",
+  "relocation": "Yes",
+  "work_mode": [
+   "WFO",
+   "WFH",
+   "Remote",
+   "Hybrid"
+  ],
+  "employment_type": [
+   "Full-time"
+  ],
+  "work_authorization": "Yes (India)",
+  "joining_date": "",
+  "gender": "",
+  "free_text_summary": "Two sentences about you, used for 'summary' / 'about you' fields.",
+  "skill_years": {
+   "python": 3,
+   "sql": 2,
+   "machine learning": 2
+  }
+ },
+ "custom_answers": [
+  {
+   "question": "Exact question text seen before",
+   "answer": "Your answer"
+  }
+ ],
+ "search": {
+  "keywords": [
+   "generative ai engineer",
+   "ai ml engineer",
+   "llm engineer",
+   "machine learning engineer",
+   "nlp engineer",
+   "ai engineer",
+   "data scientist",
+   "python ai developer",
+   "rag langchain",
+   "gen ai developer"
+  ],
+  "title_include": [
+   "ai",
+   "ml",
+   "machine learning",
+   "gen ai",
+   "genai",
+   "generative ai",
+   "llm",
+   "nlp",
+   "data scientist",
+   "artificial intelligence",
+   "rag",
+   "agentic"
+  ],
+  "title_exclude": [
+   "principal",
+   "director",
+   "vice president",
+   "vp",
+   "head of",
+   "chief",
+   "senior",
+   "sr",
+   "staff",
+   "lead",
+   "manager",
+   "architect",
+   "sre",
+   "reliability",
+   "annotation",
+   "annotator",
+   "vision",
+   "support",
+   "database",
+   "snowflake",
+   "celonis",
+   "devops",
+   "trainer",
+   "faculty",
+   "intern",
+   "internship",
+   "sales",
+   "teacher",
+   "tutor",
+   "instructor",
+   "full stack",
+   "fullstack",
+   "test",
+   "testing",
+   "qa",
+   "analyst",
+   "consultant",
+   "facilitator"
+  ],
+  "max_experience_min": 3,
+  "pages_per_keyword": 5
+ }
+}
