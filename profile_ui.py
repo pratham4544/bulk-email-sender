@@ -25,6 +25,7 @@ PROFILE_KEYS = SECRET_KEYS + [
     "fb_contact", "fb_company", "fb_role", "delay", "groq_model", "gemini_model",
     "tailor_note", "li_keywords", "li_max", "li_sort", "li_posted", "li_note",
     "followup_days", "followup_subject", "followup_body",
+    "kw_profile", "kw_location", "kw_count",
 ]
 
 

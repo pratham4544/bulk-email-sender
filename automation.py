@@ -64,8 +64,22 @@ def start_scrape(token, keywords, max_posts, sort_by="relevance", posted_limit=N
     return r.json()["data"]["id"]
 
 
+def _dataset_posts(headers, dataset_id):
+    """Post items collected so far in a run's dataset (works for finished, failed and running runs)."""
+    if not dataset_id:
+        return []
+    r = requests.get(f"{APIFY_BASE}/datasets/{dataset_id}/items",
+                     params={"clean": "true", "format": "json"}, headers=headers, timeout=60)
+    r.raise_for_status()
+    return [item for item in r.json() if item.get("type", "post") == "post" and item.get("content")]
+
+
 def wait_for_scrape(token, run_id, on_status=None, poll_every=5, timeout=900):
-    """Wait for a run (returns at once if it already finished) and return its post items."""
+    """Wait for a run (returns at once if it already finished) and return (posts, warning).
+
+    If the run stops early (FAILED, ABORTED, TIMED-OUT) or takes longer than `timeout` (the run is then
+    aborted so it stops charging), the posts it collected so far are returned with a warning message.
+    It raises ApifyError only when nothing at all was collected."""
     headers = {"Authorization": f"Bearer {token}"}
     r = requests.get(f"{APIFY_BASE}/actor-runs/{run_id}", headers=headers, timeout=30)
     if r.status_code == 404:
@@ -74,9 +88,16 @@ def wait_for_scrape(token, run_id, on_status=None, poll_every=5, timeout=900):
     run = r.json()["data"]
 
     started = time.monotonic()
+    stopped_by_us = False
     while run["status"] in ("READY", "RUNNING"):
         if time.monotonic() - started > timeout:
-            raise ApifyError("The scraper is taking too long. Try fewer keywords or a lower post limit.")
+            if on_status:
+                on_status("The scraper is taking too long: stopping it and using the posts it found so far…")
+            r = requests.post(f"{APIFY_BASE}/actor-runs/{run['id']}/abort", headers=headers, timeout=30)
+            if r.ok:
+                run = r.json()["data"]
+            stopped_by_us = True
+            break
         if on_status:
             on_status(f"Scraping LinkedIn… ({int(time.monotonic() - started)}s)")
         time.sleep(poll_every)
@@ -84,13 +105,16 @@ def wait_for_scrape(token, run_id, on_status=None, poll_every=5, timeout=900):
         r.raise_for_status()
         run = r.json()["data"]
 
-    if run["status"] != "SUCCEEDED":
-        raise ApifyError(f"The scraper finished with status {run['status']}. Check the run in your Apify console.")
+    posts = _dataset_posts(headers, run.get("defaultDatasetId"))
+    if run["status"] == "SUCCEEDED" and not stopped_by_us:
+        return posts, None
 
-    r = requests.get(f"{APIFY_BASE}/datasets/{run['defaultDatasetId']}/items",
-                     params={"clean": "true", "format": "json"}, headers=headers, timeout=60)
-    r.raise_for_status()
-    return [item for item in r.json() if item.get("type", "post") == "post" and item.get("content")]
+    reason = ("it took longer than the time limit" if stopped_by_us
+              else f"it finished with status {run['status']}")
+    if not posts:
+        raise ApifyError(f"The scraper stopped early ({reason}) before finding any posts. "
+                         "Check the run in your Apify console, or try fewer keywords or a lower post limit.")
+    return posts, f"The scraper stopped early ({reason}). Using the {len(posts)} posts it collected."
 
 
 def emails_in(text):
@@ -346,6 +370,159 @@ def rows_to_csv(rows):
     writer.writeheader()
     writer.writerows(rows)
     return buf.getvalue().encode("utf-8")
+
+
+# ---------------------------------------------------------------- Search keywords
+
+MAX_KEYWORDS = 15
+
+KEYWORD_PROMPT = """You write LinkedIn post-search queries that find recent posts from recruiters and hiring managers
+who are hiring for a job and share an email address to send a resume to.
+
+Job profile: {profile}
+Location: {location}
+Number of queries: {count}
+
+Rules:
+- Each query is one line of LinkedIn search text. You may use double quotes for exact phrases and AND / OR
+  in capitals. Keep each query under 12 words.
+- Every query targets hiring posts: combine the job profile (or a close synonym / common title variant) with
+  hiring words such as hiring, opening, vacancy, looking for, "send your resume", "share your CV", email.
+- If a location is given, include it (or a nearby city / "remote" variant) in most queries.
+- Make the queries different from each other: vary titles, seniority and hiring phrases. No duplicates.
+
+Return JSON: {{"keywords": ["...", "..."]}}
+"""
+
+_KEYWORD_PATTERNS = [
+    '"hiring" "{p}"{l}',
+    '{p} hiring{l} send resume',
+    '"looking for" "{p}"{l} email',
+    '{p} opening{l} "share your CV"',
+    '"{p}" vacancy{l}',
+    '"we are hiring" {p}{l}',
+    '{p} job{l} "send your resume"',
+    '"immediate joiner" {p}{l}',
+    '"{p}" hiring urgently{l}',
+    '{p} openings{l} "drop your resume"',
+]
+
+
+def basic_keywords(profile, location="", count=5):
+    """Search keywords built without the AI, from fixed hiring-post patterns."""
+    p, l = profile.strip(), (f" {location.strip()}" if location.strip() else "")
+    out = [pat.format(p=p, l=l) for pat in _KEYWORD_PATTERNS]
+    return out[:max(1, min(count, len(out)))]
+
+
+def generate_keywords(llm, profile, location="", count=5):
+    """(keywords, used_ai): LinkedIn search queries for hiring posts. Falls back to basic_keywords when
+    there is no AI key or the AI fails."""
+    count = max(1, min(int(count), MAX_KEYWORDS))
+    if llm and llm.get("api_key"):
+        try:
+            out = llm_json(llm, KEYWORD_PROMPT.format(profile=profile.strip(), location=location.strip() or "any",
+                                                      count=count), temperature=0.7, effort="low")
+            seen, keywords = set(), []
+            for k in out.get("keywords", []):
+                k = " ".join(str(k).split())
+                if k and k.lower() not in seen:
+                    seen.add(k.lower())
+                    keywords.append(k)
+            if keywords:
+                return keywords[:count], True
+        except (LLMError, OSError, requests.RequestException):
+            pass
+    return basic_keywords(profile, location, count), False
+
+
+# ---------------------------------------------------------------- Fallback email from a resume
+
+# The bundled templates/email_template.txt is the app owner's own email. Anyone else who has not written
+# their own fallback gets one built from their resume instead, so nobody sends the owner's details.
+OWNER_NAME = "Prathamesh Shete"
+FALLBACK_PLACEHOLDERS = {"[Recruiter Name]", "[First Name]", "[Company]", "[Role]", "[Email]", "[LinkedIn Post]"}
+DEFAULT_SUBJECT = "Application for [Role]"
+GENERIC_BODY = """Dear [Recruiter Name],
+
+I hope you're doing well. I'm reaching out about [Role] at [Company] and would like to be considered.
+
+I have attached my resume, which covers my experience and skills in detail. I would welcome the chance to discuss how I could contribute to your team.
+
+Thank you for your time.
+
+Best regards"""
+
+
+def _same_text(a, b):
+    return " ".join((a or "").split()) == " ".join((b or "").split())
+
+
+def needs_own_fallback(body, owner_body, resume):
+    """True when `body` is not the user's own text: empty, the generic body, or the owner's template used
+    by someone whose resume is not the owner's."""
+    if not body.strip() or _same_text(body, GENERIC_BODY):
+        return True
+    return _same_text(body, owner_body) and OWNER_NAME.lower() not in (resume or "").lower()
+
+
+def basic_fallback_email(resume):
+    """(subject, body, role) built without the AI: name, headline and contact details found in the resume."""
+    lines = [ln.strip() for ln in (resume or "").splitlines() if ln.strip()]
+    name = next((ln for ln in lines[:5] if re.fullmatch(r"[A-Za-z][A-Za-z.' -]{2,40}", ln)
+                 and 2 <= len(ln.split()) <= 4), "")
+    headline = ""
+    if name:
+        after = lines[lines.index(name) + 1:lines.index(name) + 3]
+        headline = next((ln for ln in after if len(ln) <= 80 and not re.search(r"[@\d]|https?:", ln)), "")
+    email = next(iter(EMAIL_IN_TEXT.findall(resume or "")), "")
+    phone = next((m.strip() for m in re.findall(r"\+?\d[\d ()-]{8,16}\d", resume or "")), "")
+    links = []
+    for url in re.findall(r"(?:https?://|www\.)[^\s|,;]+|(?:linkedin\.com|github\.com)/[^\s|,;]+", resume or ""):
+        if url not in links:
+            links.append(url.rstrip(".)"))
+
+    intro = (f"My name is {name}" + (f", {headline}" if headline else "") + ". ") if name else ""
+    body = GENERIC_BODY.replace("I hope you're doing well. ", f"I hope you're doing well. {intro}")
+    signature = [name, phone, email, *links[:3]]
+    body += ",\n" + "\n".join(x for x in signature if x) if any(signature) else ","
+    return DEFAULT_SUBJECT, body, (f"{headline} roles" if headline and len(headline) <= 40 else "")
+
+
+FALLBACK_PROMPT = """Write a reusable cold email that a job seeker sends to recruiters, based only on their resume.
+
+<resume>
+{resume}
+</resume>
+
+Rules:
+- Use ONLY facts from the resume (name, skills, experience, projects, contact details). Never invent anything.
+- Placeholders filled in per recipient, use them as written: [Recruiter Name], [Company], [Role].
+  No other text in square brackets.
+- "subject": max 10 words, includes [Role].
+- "body": plain text, 120-200 words. Start with "Dear [Recruiter Name],". Say who they are and that they
+  are interested in [Role] at [Company], give 3-5 short bullet lines ("• ") with their strongest relevant
+  experience, mention the resume is attached, then a sign-off with their name and the phone, email and
+  links found in the resume, each on its own line. Short paragraphs separated by a blank line. No markdown.
+- "role": the kind of role they target, e.g. "Data Analyst roles". Empty string if unclear.
+
+Return JSON: {{"subject": "...", "body": "...", "role": "..."}}
+"""
+
+
+def resume_fallback_email(llm, resume):
+    """(subject, body, role) for the user's fallback email, written by the AI from their resume.
+    Falls back to basic_fallback_email when there is no AI key or the AI fails or breaks the rules."""
+    if llm and llm.get("api_key") and resume.strip():
+        try:
+            out = llm_json(llm, FALLBACK_PROMPT.format(resume=resume[:12000]), temperature=0.3)
+            subject, body = str(out.get("subject", "")).strip(), str(out.get("body", "")).strip()
+            unknown = set(re.findall(r"\[[^\]]*\]", subject + body)) - FALLBACK_PLACEHOLDERS
+            if subject and len(body) > 80 and not unknown:
+                return subject, body, str(out.get("role", "")).strip()
+        except (LLMError, OSError, requests.RequestException):
+            pass
+    return basic_fallback_email(resume)
 
 
 # ---------------------------------------------------------------- Resume tailoring

@@ -3,10 +3,19 @@ from pathlib import Path
 
 import streamlit as st
 
+import automation as auto
 import profile_ui
 
-DEFAULT_SUBJECT = "Application for [Role]"
+DEFAULT_SUBJECT = auto.DEFAULT_SUBJECT
 DEFAULT_BODY = (Path(__file__).parent.parent / "templates" / "email_template.txt").read_text(encoding="utf-8")
+
+
+def auto_resume_text(stored):
+    try:
+        return auto.resume_text(stored["name"], stored["content"])
+    except Exception:
+        return ""
+
 
 st.set_page_config(page_title="Profile setup", page_icon=":material/manage_accounts:")
 st.title(":material/manage_accounts: Set up your profile")
@@ -41,7 +50,10 @@ with st.form("profile_form"):
     st.caption("Sent when the AI can't write an email for a contact, and to contacts from your own CSV. "
                "Placeholders: `[First Name]` `[Recruiter Name]` `[Company]` `[Role]` `[LinkedIn Post]`")
     subject = st.text_input("Subject", value=saved.get("subject") or DEFAULT_SUBJECT)
-    body = st.text_area("Body", value=saved.get("body_text") or DEFAULT_BODY, height=250)
+    body = st.text_area("Body", value=saved.get("body_text") or auto.GENERIC_BODY, height=250)
+    if resume and auto.needs_own_fallback(body, DEFAULT_BODY, auto_resume_text(resume)):
+        st.caption(":material/auto_awesome: When you open the app, this is replaced with an email written "
+                   "from your resume. Edit it here to use your own instead.")
 
     with st.expander("Your own API keys (optional)", icon=":material/key:"):
         st.caption("Leave blank to use the app's shared keys. Add your own if the shared ones run out.")

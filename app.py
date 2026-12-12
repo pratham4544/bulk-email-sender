@@ -196,9 +196,12 @@ def run_search(store, search_id, apify_token, llm, background, template, note):
                 store.update(search_id, run_id=run_id)
             else:
                 status.update(label="Picking up the search that was already running on Apify…")
-            posts = auto.wait_for_scrape(apify_token, run_id, on_status=lambda m: status.update(label=m))
+            posts, warning = auto.wait_for_scrape(apify_token, run_id, on_status=lambda m: status.update(label=m))
+            if warning:
+                status.write(f":orange[{warning}]")
             with_email = [auto.slim_post(x) for x in auto.posts_with_emails(posts)]
-            store.update(search_id, posts=with_email, total_posts=len(posts), status="writing")
+            store.update(search_id, posts=with_email, total_posts=len(posts), status="writing",
+                         scrape_warning=warning)
             status.write(f"{len(posts)} posts found, {len(with_email)} contain an email address.")
             if not with_email:
                 store.update(search_id, status="done")
@@ -230,6 +233,33 @@ def search_rows(search, template_body):
     return rows, fallback
 
 
+def _generate_keywords(llm):
+    """Button callback: runs before the page is drawn again, so it can fill the keywords box."""
+    s = st.session_state
+    keywords, used_ai = auto.generate_keywords(llm, s.kw_profile, s.kw_location, s.kw_count)
+    existing = [k for k in s.get("li_keywords", "").splitlines() if k.strip()] if s.kw_append else []
+    s.li_keywords = "\n".join(existing + [k for k in keywords if k not in existing])
+    s._kw_message = (f"{len(keywords)} keywords written by AI." if used_ai else
+                     f"The AI was not available, so {len(keywords)} standard keywords were added.")
+
+
+def keyword_generator(llm):
+    """Ask for the job profile, location and number of keywords, then fill the keywords box."""
+    with st.expander("Generate search keywords", icon=":material/auto_awesome:",
+                     expanded=not st.session_state.get("li_keywords", "").strip()):
+        with st.container(horizontal=True):
+            st.text_input("Job profile", key="kw_profile", placeholder="e.g. Data Analyst, GenAI Engineer")
+            st.text_input("Location", key="kw_location", placeholder="e.g. Pune, Bangalore, Remote (optional)")
+            st.number_input("How many keywords", 1, auto.MAX_KEYWORDS, key="kw_count")
+        with st.container(horizontal=True, vertical_alignment="center"):
+            st.button("Generate keywords", icon=":material/auto_awesome:", on_click=_generate_keywords, args=(llm,),
+                      disabled=not st.session_state.get("kw_profile", "").strip())
+            st.toggle("Add to the keywords I have", key="kw_append",
+                      help="Off: replace the keywords below. On: add the new ones after them.")
+        if msg := st.session_state.pop("_kw_message", None):
+            st.caption(f":material/check: {msg} Edit them below before searching.")
+
+
 def linkedin_finder(store, apify_token, llm, background, template_body):
     """Search LinkedIn posts with Apify, let the AI write each email, keep everything in `store`."""
     note = st.session_state.get("li_note", "")
@@ -251,6 +281,7 @@ def linkedin_finder(store, apify_token, llm, background, template_body):
                     store.archive(latest["_id"])
                     st.rerun()
 
+    keyword_generator(llm)
     keywords = st.text_area("Search keywords (one search per line)", key="li_keywords", height=90,
                             placeholder='"hiring" AND "GenAI engineer"\nAI ML engineer hiring email')
     with st.container(horizontal=True):
@@ -356,10 +387,39 @@ def init_form_defaults():
         "fb_role": DEFAULT_FALLBACKS["Role / Job"], "delay": 3,
         "li_max": 50, "li_posted": list(auto.POSTED_OPTIONS)[2], "li_sort": list(auto.SORT_OPTIONS)[0],
         "li_keywords": "", "li_note": "",
+        "kw_profile": "", "kw_location": "", "kw_count": 5, "kw_append": False,
     }
     defaults.update({k: v for k, v in profile_ui.data().items() if k in profile_ui.PROFILE_KEYS})
     for key, value in defaults.items():
         st.session_state.setdefault(key, value)
+    # A fallback email built from the user's resume on the last run (see own_fallback), shown in the boxes now.
+    for key, value in st.session_state.pop("_pending_fallback", {}).items():
+        st.session_state[key] = value
+
+
+def own_fallback(subject, body, resume_file, resume, llm):
+    """The fallback (subject, body) to use. The bundled template is the app owner's email: when the body is
+    not the user's own text, one is written from their resume (once per resume), put in the Fallback email
+    boxes and so saved to their profile. Without a resume, a generic email with no personal details is used."""
+    if not auto.needs_own_fallback(body, TEMPLATE_BODY.read_text(encoding="utf-8"), resume):
+        return subject, body
+    if not resume.strip():
+        return subject.strip() or auto.DEFAULT_SUBJECT, auto.GENERIC_BODY
+    cache = st.session_state.setdefault("_own_fallback", {})
+    fresh = resume_file.file_id not in cache
+    if fresh:
+        with st.spinner("Writing your fallback email from your resume…"):
+            cache[resume_file.file_id] = auto.resume_fallback_email(llm, resume)
+    new_subject, new_body, role = cache[resume_file.file_id]
+    if subject.strip() and subject.strip() != auto.DEFAULT_SUBJECT:
+        new_subject = subject  # the user wrote their own subject: keep it
+    pending = {"subject": new_subject, "body_text": new_body}
+    if role and st.session_state.get("fb_role") == DEFAULT_FALLBACKS["Role / Job"]:
+        pending["fb_role"] = role
+    st.session_state._pending_fallback = pending
+    if fresh:
+        st.rerun()  # show (and save) it in the boxes right away
+    return new_subject, new_body
 
 
 NOTE_HINT = ("Tip: add your portfolio, GitHub or LinkedIn links here, and anything the AI should always mention "
@@ -458,6 +518,9 @@ def main():
         apify_token = own["apify_token"] or profile_ui.default_key("apify")
         llm = llm_settings(use_groq, (own["groq_api_key"] or profile_ui.default_key("groq")) if use_groq
                            else (own["gemini_api_key"] or profile_ui.default_key("gemini")))
+
+        resume_txt = background_text([resume_file]) if resume_file else ""
+        subject, body_message = own_fallback(subject, body_message, resume_file, resume_txt, llm)
 
     with jobs_box:
         scheduled_jobs(sender)
