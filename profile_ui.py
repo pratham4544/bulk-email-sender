@@ -261,6 +261,25 @@ def set_resume(file):
 
 # ---------- screens ----------
 
+HOW_IT_WORKS = [
+    (":material/travel_explore:", "1. Find people hiring",
+     "Tell us the job you want. We search LinkedIn for recent posts where recruiters share their email."),
+    (":material/edit_note:", "2. AI writes the emails",
+     "For each post, AI writes a short personal email using your resume. You can read and edit every one."),
+    (":material/send:", "3. Send from your Gmail",
+     "Send a test to yourself first, then send to everyone with your resume attached. Or schedule it."),
+]
+
+
+def how_it_works():
+    """Three cards that explain the app to someone who has never seen it."""
+    with st.container(horizontal=True):
+        for icon, title, text in HOW_IT_WORKS:
+            with st.container(border=True):
+                st.markdown(f"**{icon} {title}**")
+                st.caption(text)
+
+
 def gate():
     """Start screen: log in, register or continue as guest. Stops the page until one is chosen.
 
@@ -273,9 +292,13 @@ def gate():
         if k in st.session_state:
             st.session_state[k] = st.session_state[k]
 
+    st.markdown("#### Get your resume in front of recruiters who are hiring right now")
+    how_it_works()
+    st.caption(":material/lock: Your keys and passwords are stored encrypted. Emails go out from your own Gmail.")
     with st.container(border=True):
-        st.subheader("Log in, register or use as guest")
-        login, register = st.tabs(["Log in", "Register"])
+        st.subheader("Start here")
+        st.caption("New here? Open **Register**: it takes a minute. Already have an account? Log in.")
+        login, register = st.tabs([":material/login: Log in", ":material/person_add: Register"])
         with login:
             with st.form("login_form", border=False):
                 st.text_input("Gmail", key="login_user", placeholder="you@gmail.com")
@@ -301,9 +324,9 @@ def gate():
             if st.session_state.get("reg_error"):
                 st.error(st.session_state.reg_error)
     with st.container(horizontal=True, vertical_alignment="center"):
-        st.caption("Just want to send once? Guests can use everything, but nothing is saved: no history, "
+        st.caption("Just want to try it? Guests can use everything, but nothing is saved: no history, "
                    "no skipping people you already emailed, no follow-ups.", width="stretch")
-        st.button("Continue as guest", icon=":material/person_outline:", on_click=_set_guest, args=(True,))
+        st.button("Try as guest", icon=":material/person_outline:", on_click=_set_guest, args=(True,))
     st.stop()
 
 

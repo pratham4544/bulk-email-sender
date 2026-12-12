@@ -377,6 +377,26 @@ class StoredFile:
         return self._content
 
 
+def step(title, caption, icon):
+    """A numbered section heading with one plain sentence on what this step is for."""
+    st.subheader(f"{icon} {title}", anchor=False)
+    st.caption(caption)
+
+
+def setup_checklist(box, items):
+    """`items`: [(label, done, hint)]. Shows what a new user still has to do; hidden once everything is done."""
+    left = [i for i in items if not i[1]]
+    if not left:
+        return
+    with box, st.container(border=True):
+        done = len(items) - len(left)
+        st.markdown(f"**:material/checklist: Getting started: {done} of {len(items)} done**")
+        st.progress(done / len(items))
+        for label, ok, hint in items:
+            st.markdown(f":green[:material/check_circle:] {label}" if ok
+                        else f":material/radio_button_unchecked: **{label}**: {hint}")
+
+
 def init_form_defaults():
     """Default widget values. Values from the signed-in profile win; widgets keep what was typed.
     The app's own API keys are not put in any box: they're used only when a box is empty."""
@@ -430,9 +450,9 @@ def main():
     init_form_defaults()
     profile_ui.autosave()
     profile_ui.hide_enter_hint()
-    with st.container(horizontal=True, vertical_alignment="center"):
-        st.title(":material/forward_to_inbox: Bulk email sender", width="stretch")
-        st.link_button("LinkedIn", LINKEDIN_URL, icon=":material/person:")
+    st.title(":material/forward_to_inbox: Bulk email sender", anchor=False)
+    st.caption("Find recruiters who are hiring on LinkedIn, let AI write a personal email to each one, "
+               "and send them from your Gmail with your resume attached.")
     if st.session_state.pop("_goto_setup", False):  # just registered: the profile page also saves the login
         st.switch_page("pages/profile.py")
     profile_ui.restore()
@@ -441,16 +461,19 @@ def main():
     username, uri, saved = profile_ui.user(), profile_ui.mongo_uri(), profile_ui.data()
 
     # Sections in the order they're shown; filled below in the order the logic needs them.
+    checklist_box = st.container()
     details_box = st.container(border=True)
     jobs_box = st.container()
     find_box = st.container(border=True)
     review_box = st.container()
     tailor_box = st.container()
     send_box = st.container(border=True)
-    advanced = st.expander("Advanced", icon=":material/tune:")
+    advanced = st.expander("More settings (optional)", icon=":material/tune:")
+    st.caption(f"Made by [Prathamesh Shete]({LINKEDIN_URL})", text_alignment="center")
 
     # ---------- Advanced (rarely changed) ----------
     with advanced:
+        st.caption("Everything here already has sensible defaults. You can skip this section.")
         csv_mode = st.toggle("Upload my own contacts CSV instead of searching LinkedIn", key="csv_mode")
         tailor = st.toggle("Tailor resume to each job", key="tailor_mode",
                            help="The AI rewrites your resume for each job description and attaches that PDF "
@@ -468,13 +491,13 @@ def main():
         excluded_company = st.text_input(
             "Skip your current company", key="excluded_company", placeholder="e.g. Strelema",
             help="Contacts whose Company or email domain matches are not emailed. Separate several with commas.")
-        st.divider()
-        st.markdown("**Fallback email**")
-        st.caption("Used for contacts from your CSV and when the AI can't write an email. Placeholders: "
+        st.markdown("**:material/mail: Standard email**")
+        st.caption("Sent when the AI can't write a personal email, and to contacts from your own CSV. Words in "
+                   "square brackets are filled in for each person: "
                    + "  ".join(f"`{p}`" for p in PLACEHOLDERS) + "  `[LinkedIn Post]`")
         subject = st.text_input("Subject", key="subject")
         body_message = st.text_area("Body", height=300, key="body_text")
-        st.markdown("**Used when a cell is blank**")
+        st.markdown("**:material/edit: Words used when a detail is missing**")
         fallbacks = {
             "Contact Person": st.text_input("Contact Person", key="fb_contact"),
             "Company": st.text_input("Company", key="fb_company"),
@@ -482,7 +505,6 @@ def main():
         }
         fallbacks["First Name"] = fallbacks["Contact Person"]
         extra_fallback_box = st.container()
-        st.divider()
         delay = st.slider("Seconds between emails", 0, 30, key="delay",
                           help="A small delay lowers the chance of Gmail flagging the batch. "
                                "Gmail allows roughly 500 emails/day from a personal account.")
@@ -495,6 +517,8 @@ def main():
             stored = profile_ui.resume()
             resume_file = StoredFile(stored) if stored else None
             own = {k: saved.get(k, "") for k in ("apify_token", "groq_api_key", "gemini_api_key")}
+            step("1. Your details", "Emails go out from this Gmail with this resume attached.",
+                 ":material/person:")
             with st.container(horizontal=True, vertical_alignment="center"):
                 st.markdown(f":material/mail: Sending from **{sender}**  \n:material/description: Resume: "
                             + (f"**{resume_file.name}**" if resume_file else ":orange[none yet]"), width="stretch")
@@ -502,7 +526,8 @@ def main():
             if not password:
                 st.warning("Add your Gmail app password in your profile to send emails.", icon=":material/key:")
         else:
-            st.markdown("**1. Your details**")
+            step("1. Your details", "The Gmail you send from, its app password (a special password Google gives "
+                 "apps: press the button to create one) and your resume.", ":material/person:")
             sender = st.text_input("Gmail address", key="sender", placeholder="you@gmail.com")
             password = profile_ui.key_input("App password", "gmail", key="password",
                                             placeholder="16 characters, spaces are fine").replace(" ", "")
@@ -528,7 +553,8 @@ def main():
     # ---------- 2. Contacts ----------
     with find_box:
         if csv_mode:
-            st.markdown("**2. Your contacts CSV**")
+            step("2. Upload your contacts", "A CSV file with at least an Email column. Download the template "
+                 "to see the format.", ":material/upload_file:")
             with st.container(horizontal=True, vertical_alignment="bottom"):
                 csv_file = st.file_uploader("Contacts CSV", type=["csv"])
                 st.download_button("Template CSV", data=TEMPLATE_CSV.read_bytes(), file_name="contacts_template.csv",
@@ -537,7 +563,9 @@ def main():
                                         "Subject and Message to write a custom email for that row.")
             csv_bytes, csv_key = (csv_file.getvalue(), csv_file.file_id) if csv_file else (None, None)
         else:
-            st.markdown("**2. Find contacts on LinkedIn**")
+            step("2. Find people who are hiring", "Say which job you want, generate search keywords, then "
+                 "press Find. We look for LinkedIn posts that share an email address and the AI writes a "
+                 "personal email for each one.", ":material/travel_explore:")
             background = background_text([resume_file] + list(extra_files or []) if resume_file else extra_files)
             csv_bytes, csv_key = linkedin_finder(SearchStore(uri, username), apify_token, llm, background,
                                                  body_message)
@@ -617,7 +645,8 @@ def main():
     attachment_data = read_attachments([resume_file]) + extra_data if resume_file else extra_data
     if tailor:
         with tailor_box, st.container(border=True):
-            st.markdown("**3. Tailored resumes**")
+            step("3. Tailored resumes", "The AI adjusts your resume to each job, using only facts already in it.",
+                 ":material/auto_fix_high:")
             tailor_note = st.text_input("Note for the AI (optional)", key="tailor_note",
                                         placeholder="e.g. Keep it to one page, put Projects before Experience")
             if not resume_file:
@@ -653,10 +682,17 @@ def main():
 
     # ---------- Preview & send ----------
     with send_box:
-        st.markdown(f"**{4 if tailor else 3}. Preview and send**")
+        step(f"{4 if tailor else 3}. Check and send", "Pick anyone to see exactly what they will get. Send a test "
+             "to yourself first, then send to everyone.", ":material/send:")
+        setup_checklist(checklist_box, [
+            ("Add your Gmail app password", bool(sender and password),
+             "in Profile setup." if username else "in step 1 below."),
+            ("Add your resume", bool(resume_file), "in Profile setup." if username else "in step 1 below."),
+            ("Get contacts", bool(contacts), "upload your CSV in step 2." if csv_mode
+             else "type the job you want in step 2 and press Find."),
+        ])
         if not contacts:
-            st.info("Upload a contacts CSV to see a preview." if csv_mode
-                    else "Find contacts on LinkedIn above to see a preview.", icon=":material/preview:")
+            st.info("Your emails show up here once you have contacts from step 2.", icon=":material/preview:")
             return
 
         pick = st.selectbox("Preview for", range(len(contacts)), label_visibility="collapsed",
