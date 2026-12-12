@@ -24,3 +24,6 @@ naukri/jobs.csv
 naukri/llm_answer_cache.json
 naukri/REPORT.md
 *.pdf
+
+# Claude Code skill lockfile
+skills-lock.json
