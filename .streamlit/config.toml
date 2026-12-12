@@ -1,0 +1,24 @@
+[theme]
+font = "'Plus Jakarta Sans':https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+headingFontWeights = [700, 700, 600, 600, 600, 600]
+baseRadius = "10px"
+buttonRadius = "10px"
+showWidgetBorder = true
+
+[theme.light]
+primaryColor = "#0F766E"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F0FDFA"
+textColor = "#134E4A"
+borderColor = "#CCEAE6"
+linkColor = "#0F766E"
+orangeColor = "#C2410C"
+greenColor = "#15803D"
+
+[theme.dark]
+primaryColor = "#0F766E"  # dark enough for the white text on primary buttons
+backgroundColor = "#0B1414"
+secondaryBackgroundColor = "#132222"
+textColor = "#E6F4F2"
+borderColor = "#1F3A38"
+linkColor = "#5EEAD4"
